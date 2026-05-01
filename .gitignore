@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project outputs (user-generated)
+projects/*/exports/
+projects/*/backup/
+projects/*/svg_output/
+projects/*/svg_final/
+projects/*/notes/
+
+# Environment
+.env
+*.env.local

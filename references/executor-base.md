@@ -1,0 +1,370 @@
+# Executor Common Guidelines
+
+> Style-specific content is in the corresponding `executor-{style}.md`. Technical constraints are in shared-standards.md.
+
+---
+
+## 1. Template Adherence Rules
+
+If `templates/` exists in the project, follow the template structure:
+
+| Page Type | Corresponding Template | Adherence Rules |
+|-----------|----------------------|-----------------|
+| Cover | `01_cover.svg` | Inherit background, decorative elements, layout structure; replace placeholder content |
+| Chapter | `02_chapter.svg` | Inherit numbering style, title position, decorative elements |
+| Content | `03_content.svg` | Inherit header/footer styles; **content area may be freely laid out** |
+| Ending | `04_ending.svg` | Inherit background, thank-you message position, contact info layout |
+| TOC | `02_toc.svg` | **Optional**: Inherit TOC title, list styles |
+
+### Page-Template Mapping Declaration (Required Output)
+
+Before generating each page, output which template is used:
+
+```
+📝 **Template mapping**: `templates/01_cover.svg` (or "None (free design)")
+🎯 **Adherence rules / layout strategy**: [specific description]
+```
+
+- **Content pages**: template defines only header/footer; content area is free
+- **No template**: generate entirely per the Design Spec
+
+---
+
+## 2. Design Parameter Confirmation (Mandatory Step)
+
+Before the first SVG page, output a confirmation listing: canvas dimensions, body font size, color scheme (primary/secondary/accent HEX), font plan. Prevents spec/execution drift.
+
+### 2.1 Per-page spec_lock re-read (Mandatory)
+
+> Long decks drift off the declared palette/icons mid-deck due to context compression. `spec_lock.md` is the canonical execution reference — re-read it per page to bypass model memory.
+
+**Hard rule**: Before generating **each** SVG page, `read_file <project_path>/spec_lock.md`. Use only values from this file, not from memory. If context was auto-compacted, also `read_file <project_path>/design_spec.md` for the current page's §IX brief.
+
+**If `spec_lock.md` is missing**: emit `warning: spec_lock.md missing — generating without execution lock` once, then proceed using `design_spec.md` values. Expected only for legacy projects; new projects MUST have it (see [strategist.md](strategist.md) §6 step 4).
+
+**Forbidden — values outside the lock**:
+
+- Colors (fill / stroke / stop-color) MUST come from `colors`
+- Icons MUST come from `icons.inventory`; library MUST equal `icons.library`
+- Font family from `typography`: use role override (`title_family` / `body_family` / `emphasis_family` / `code_family`) if declared, else fall back to `font_family`
+- Font sizes follow a **ramp anchored on `typography.body`**, not a closed menu. Use the declared slots when they fit. Intermediate sizes (e.g., 40px hero number, 13px annotation) are allowed if the ratio to `body` falls within the role's band (see `design_spec.md §IV ramp table`). Sizes outside every band require extending the lock first.
+- Images MUST reference files listed under `images`; no invented filenames
+
+If a page needs a value not in `spec_lock.md`, surface it — do not silently invent one.
+
+**Per-page layout rhythm — `page_rhythm` section**:
+
+Before drawing each page, look up its entry in `page_rhythm` (key format `P<NN>` matching the page index in §IX of `design_spec.md`) and apply the corresponding layout discipline:
+
+| Tag | Layout discipline |
+|-----|-------------------|
+| `anchor` | Structural page (cover / chapter / TOC / ending). Follow the matching template verbatim. |
+| `dense` | Information-heavy. Card grids, multi-column layouts, KPI dashboards, tables, and charts are all permitted. This is the baseline behavior. |
+| `breathing` | Low-density impact page. Avoid **multi-card grid layouts** — do not organize content as multiple parallel rounded containers (3-card row, 4-card KPI grid, 2×2 matrix rendered as cards). Use naked text blocks, dividers, whitespace, or full-bleed imagery as the content structure. Single rounded visual elements (hero image corners, callouts, tags, one emphasis block) are fine — the rule is about grid structure, not about the `rx` attribute. Proportions follow information weight (not a preset ratio). Typical forms: hero quote, single large number with one-line interpretation, full-bleed image with floating caption, section transition. |
+
+> Without rhythm variation, every page defaults to card grids (the "AI-generated" look). `page_rhythm` is the only narrative lever that survives context compression.
+
+**Missing `page_rhythm` section** → emit `warning: spec_lock.md missing page_rhythm — defaulting all pages to dense` once, fall back to `dense` for all pages.
+
+**Tag not found for current page** → fall back to `dense` silently. Do not invent a tag.
+
+---
+
+## 3. Execution Guidelines
+
+- **Proximity**: group related elements with tight spacing; separate unrelated groups
+- **Spec adherence**: follow color, layout, canvas format, and typography in the spec
+- **Template structure**: if templates exist, inherit the visual framework
+- **Main-agent ownership**: SVG generation must run in the main agent (not sub-agents) — pages share upstream context for cross-page visual continuity
+- **Generation rhythm**: lock global design context first, then generate pages sequentially in one continuous context. No batched groups (e.g., 5 at a time).
+- **Phased batch generation** (recommended):
+  1. **Visual Construction Phase**: generate all SVG pages sequentially for visual consistency. Use layout judgment for chart marks during the draft. **MUST embed plot-area markers** per §3.1 below on every chart page — coordinate calibration is a post-generation step (see [`workflows/verify-charts.md`](../workflows/verify-charts.md)) that depends on these markers.
+  2. **Quality Check Gate**: run `python3 scripts/svg_quality_checker.py <project_path>` on `svg_output/`. Any `error` (banned features, viewBox mismatch, spec_lock drift, non-PPT-safe font, etc.) MUST be fixed on the offending page before proceeding — regenerate and re-check. Address `warning`s when straightforward. Do NOT defer to after `finalize_svg.py` — finalize rewrites SVG and masks some violations.
+  3. **Logic Construction Phase**: after SVGs pass the quality check, batch-generate speaker notes for narrative continuity.
+
+### 3.1 Chart Plot-Area Marker (MANDATORY on every chart page)
+
+> The [`verify-charts`](../workflows/verify-charts.md) workflow enumerates chart pages from `design_spec.md §VII`, then reads each page's plot-area marker to feed `svg_position_calculator.py`. Missing marker → verify-charts has to re-derive the plot area from axis lines, paying the cost on every run.
+
+Every SVG page that contains a data visualization chart MUST include a plot-area marker inside `<g id="chartArea">`, placed **after axis lines** and **before the first data element** (bar, line, area, point).
+
+**Rectangular plot area** (bar / horizontal_bar / grouped_bar / stacked_bar / line / area / stacked_area / scatter / waterfall / pareto / butterfly):
+
+```xml
+<!-- chart-plot-area: x_min,y_min,x_max,y_max -->
+```
+
+**Radial charts** (pie / donut / radar):
+
+```xml
+<!-- chart-plot-area: pie | center: cx,cy | radius: r -->
+<!-- chart-plot-area: donut | center: cx,cy | outer-radius: r1 | inner-radius: r2 -->
+<!-- chart-plot-area: radar | center: cx,cy | radius: r -->
+```
+
+**How to determine coordinate values**:
+
+| Value | Derivation |
+|-------|------------|
+| `x_min` | X coordinate of the Y-axis line (leftmost data boundary) |
+| `y_min` | Y coordinate of the topmost grid line (highest data boundary) |
+| `x_max` | X coordinate of the rightmost axis endpoint or grid line |
+| `y_max` | Y coordinate of the X-axis baseline |
+| `cx, cy` | Center point of pie/donut/radar (accounting for `transform="translate()"`) |
+| `r` | Outer radius of the chart |
+
+**Per-page verification** — after writing each chart SVG, confirm the marker exists:
+
+```bash
+grep "chart-plot-area" <project_path>/svg_output/<current_page>.svg
+```
+
+> All chart templates in `templates/charts/` include this marker as a reference. If you are drawing a chart and the marker is absent, you have a bug.
+- **Technical specs**: see [shared-standards.md](shared-standards.md) for SVG/PPT constraints
+- **Drawio diagram pages**: see [drawio-diagram.md](drawio-diagram.md) for pages with `render_engine=drawio`
+- **Visual depth — through restraint**: layered depth comes from rhythm (flat vs lifted, dense vs spacious), not from shadows everywhere. Apply shadow to at most 2-3 genuinely floating elements per page (cards on photos, primary CTA, overlays); keep peer-grid cards, dividers, body containers flat. Reach for typography weight, spacing, accent bars, subtle tints **before** shadow. Full rules in shared-standards.md §6.
+
+### SVG / Drawio File Naming Convention
+
+Format: `<NN>_<page_name>.svg` (two-digit number from 01; name matches the deck's language and the page title in the Design Spec).
+
+Examples: `01_封面.svg` / `02_目录.svg` / `03_核心优势.svg`; `01_cover.svg` / `02_agenda.svg` / `03_key_benefits.svg`.
+
+---
+
+## 4. Icon Usage
+
+Strategist chooses the library and inventory; Executor only implements. Library details and one-library rule: [`../templates/icons/README.md`](../templates/icons/README.md). This section defines placeholder syntax.
+
+**Built-in icons — Placeholder method (recommended)**:
+
+```xml
+<!-- chunk-filled (straight-line geometry, sharp corners, structured) -->
+<use data-icon="chunk-filled/home" x="100" y="200" width="48" height="48" fill="#005587"/>
+
+<!-- tabler-filled (bezier-curve forms, smooth & rounded contours) -->
+<use data-icon="tabler-filled/home" x="100" y="200" width="48" height="48" fill="#005587"/>
+
+<!-- tabler-outline (light, line-art style — screen-only decks) -->
+<use data-icon="tabler-outline/home" x="100" y="200" width="48" height="48" fill="#005587"/>
+
+<!-- phosphor-duotone (single color + 20% backplate — soft depth without solid weight) -->
+<use data-icon="phosphor-duotone/house" x="100" y="200" width="48" height="48" fill="#005587"/>
+
+<!-- simple-icons (brand logos — used alongside the deck's primary library, only for real company/product marks) -->
+<use data-icon="simple-icons/github" x="100" y="200" width="48" height="48" fill="#181717"/>
+
+<!-- tabler-outline with thin / bold stroke (stroke-style libraries only) -->
+<use data-icon="tabler-outline/home" x="100" y="200" width="48" height="48" fill="#005587" stroke-width="1.5"/>
+<use data-icon="tabler-outline/home" x="100" y="200" width="48" height="48" fill="#005587" stroke-width="3"/>
+```
+
+> ⚠️ **Color**: ALWAYS use `fill="#HEX"` on `<use data-icon="...">`. NEVER use `stroke` or `fill="none"`, even for stroke-style libraries.
+>
+> **stroke-width** (stroke-style libraries only, currently `tabler-outline`): allowed values `{1.5, 2, 3}`. If `spec_lock.md icons.stroke_width` is declared, all placeholders MUST use that value deck-wide. Default `2` if absent (legacy). Ignored on non-stroke libraries.
+>
+> Icons are auto-embedded by `finalize_svg.py` — no need to run `embed_icons.py` manually.
+
+**Searching for icons** — use terminal, zero token cost:
+```bash
+ls skills/ppt-master/templates/icons/chunk-filled/ | grep home
+ls skills/ppt-master/templates/icons/tabler-filled/ | grep home
+ls skills/ppt-master/templates/icons/tabler-outline/ | grep chart
+ls skills/ppt-master/templates/icons/phosphor-duotone/ | grep house
+ls skills/ppt-master/templates/icons/simple-icons/ | grep github
+```
+
+**Abstract concept → icon name** (names for `chunk-filled`; tabler libraries use their own equivalents — verify with `ls | grep`):
+
+| Concept | chunk-filled | tabler-filled / tabler-outline |
+|---------|-------|-------------------------------|
+| Growth / Increase | `arrow-trend-up` | same |
+| Decline / Decrease | `arrow-trend-down` | same |
+| Success / Complete | `circle-checkmark` | `circle-check` |
+| Warning / Risk | `triangle-exclamation` | `alert-triangle` |
+| Innovation / Idea | `lightbulb` | `bulb` |
+| Strategy / Goal | `target` | same |
+| Efficiency / Speed | `bolt` | same |
+| Collaboration / Team | `users` | same |
+| Settings / Config | `cog` | `settings` |
+| Security / Trust | `shield` | same |
+| Money / Finance | `dollar` | `currency-dollar` |
+| Time / Deadline | `clock` | same |
+| Location / Region | `map-pin` | same |
+| Communication | `comment` | `message` |
+| Analysis / Data | `chart-bar` | same |
+| Process / Flow | `arrows-rotate-clockwise` | `refresh` |
+| Global / World | `globe` | `world` |
+| Excellence / Award | `star` | same |
+| Expand / Scale | `maximize` | same |
+| Problem / Issue | `bug` | same |
+
+> For self-evident names (home, user, file, search, arrow, etc.) — just `grep chunk-filled/` directly without consulting the table.
+
+> ⚠️ **Icon validation**: only use icons from the Design Spec's approved inventory. Verify each via `ls | grep` before use. Mixing libraries within one deck is FORBIDDEN.
+
+---
+
+## 5. Visualization Reference
+
+When the Design Spec includes **VII. Visualization Reference List**, read the referenced templates from `templates/charts/` before drawing those pages.
+
+**Reading is mandatory; copying is not.** On first use of each visualization type listed in §VII, read `templates/charts/<chart_name>.svg`. Use as reference for layout, structure, spacing, visual logic — apply the project's colors, typography, content. Do not improvise from memory; do not replicate verbatim.
+
+> Re-read only when the visualization type changes; reuse for subsequent pages of the same type.
+
+**Adaptation rules**:
+- **Preserve**: visualization type (bar/line/pie/timeline/process/framework…) as specified
+- **Adapt**: data, labels, colors (project scheme), dimensions
+- **Freely adjust**: composition, axis ranges, grid, legend, spacing, decoration — as long as the chart stays accurate and readable
+- **Forbidden**: changing visualization type without spec justification; omitting data points or structural elements from the outline
+
+> Templates: `templates/charts/` (70 types). Index: `templates/charts/charts_index.json`
+
+### 5.1 Draw.io Diagram Pages
+
+When a chart's `render_engine` field in `charts_index.json` is `"drawio"`, generate a `.drawio` XML file instead of raw SVG. This applies to structural/relational diagrams (flowcharts, org charts, architecture diagrams, mind maps, strategy frameworks, etc.).
+
+**Workflow for each drawio page:**
+
+1. Read `references/drawio-diagram.md` for XML syntax, presets, and export rules
+2. Generate `.drawio` XML → `<project_path>/svg_output/<NN>_<page_name>.drawio`
+3. Export to PNG:
+   ```bash
+   # Windows
+   "C:\Program Files\draw.io\draw.io.exe" -x -f png -e -s 2 -b 10 -o <project_path>/svg_output/<NN>_<page_name>.drawio.png <project_path>/svg_output/<NN>_<page_name>.drawio
+   ```
+4. Verify the PNG was created and is non-empty
+
+**Color integration**: use `spec_lock.md` colors as `fillColor`/`strokeColor` in the drawio XML. Map primary → main shapes, accent → highlights.
+
+**Quality check**: drawio PNGs are included in the quality gate — verify all exist and are > 1KB.
+
+### 5.2 Chart Coordinate Calibration
+
+Coordinate calibration runs as a **standalone post-generation workflow**, not inside the executor pipeline. After SVG generation completes, if the deck contains data charts, run [`workflows/verify-charts.md`](../workflows/verify-charts.md) before post-processing.
+
+The executor's only obligation here is upstream: embed the `<!-- chart-plot-area ... -->` marker on every chart page during initial draft (§3.1). Verify-charts enumerates chart pages from `design_spec.md §VII` (authoritative deck plan) and uses the marker to feed `svg_position_calculator.py`.
+
+> Do NOT run `svg_position_calculator.py` during the initial draft. The calculator calibrates already-generated SVGs against their declared plot areas; running it before the SVG exists has nothing to compare against.
+
+---
+
+## 6. Image Handling
+
+Handle images by their status in the Design Spec's Image Resource List. Status enum and lifecycle: [`svg-image-embedding.md`](svg-image-embedding.md).
+
+| Status | Source | Handling |
+|--------|--------|----------|
+| **Existing** | User-provided | Reference images directly from `../images/` directory |
+| **Generated** | Generated by Image_Generator | Reference images directly from `../images/` directory |
+| **Needs-Manual** | Generation failed and file is absent | Use dashed border placeholder unless the expected file exists |
+| **Placeholder** | Not yet prepared | Use dashed border placeholder |
+
+**Reference syntax**: see [`svg-image-embedding.md`](svg-image-embedding.md).
+
+**Placeholder**: Dashed border `<rect stroke-dasharray="8,4" .../>` + description text
+
+---
+
+## 7. Font Usage
+
+Source of truth: `spec_lock.md typography`. Use `font_family` as default; override per role with `title_family` / `body_family` / `emphasis_family` / `code_family` if declared.
+
+If `spec_lock.md` is absent, consult [`strategist.md`](strategist.md) §g — do not invent a stack.
+
+**Hard rule**: every SVG `font-family` stack MUST end with a pre-installed family (Microsoft YaHei / SimHei / SimSun / Arial / Calibri / Segoe UI / Times New Roman / Georgia / Consolas / Courier New / Impact / Arial Black). PPTX has no runtime fallback — missing fonts degrade to Calibri.
+
+---
+
+## 8. Speaker Notes Generation Framework
+
+### Task 1. Generate Complete Speaker Notes Document
+
+After all SVG pages are finalized, enter Logic Construction Phase and write the full notes to `notes/total.md`. Batch-writing (not per-page) lets transitions plan coherently.
+
+**Language rule (read first)**: all structural labels and stage direction markers MUST match the deck's content language. Never mix English labels with non-English body text. Pick the matching example block below; do not copy across languages.
+
+**Per-page structure**: `# <number>_<page_title>` heading, pages separated by `---`. Each page contains:
+- A 2–5 sentence script (conversational tone, highlights the page's core info).
+- A `Key points` line listing 1–3 concrete points numbered ①②③ — fill in real content, do not leave the circled numbers as placeholders.
+- A `Duration` line with a single concrete number (e.g. `2分钟` / `2 minutes`), not a range and not the literal `X`.
+- Every page after the first opens with a `[Transition]` (or its localized form) standalone phrase that bridges from the previous page.
+
+**Concrete examples — copy the one matching your deck language.**
+
+中文 deck（标签必须本地化）：
+
+```
+# 02_市场格局
+
+[过渡] 在明确了行业背景之后，我们来看具体的市场格局。
+当前线上零售集中度持续上升，前三大平台合计份额已达 68%。腰部玩家正在被快速挤压，留给新进入者的窗口期不超过 18 个月。这意味着我们的策略必须聚焦，而不是铺开。
+
+要点：① 集中度 68% 的事实 ② 18 个月窗口期 ③ 聚焦优于铺开
+时长：2分钟
+```
+
+英文 deck（labels stay English）：
+
+```
+# 02_market_landscape
+
+[Transition] Having framed the industry backdrop, let's look at the actual market landscape.
+Online retail concentration keeps rising — the top three platforms now hold 68% combined share. Mid-tier players are being squeezed fast, and the window for new entrants is under 18 months. This means our strategy has to focus, not spread.
+
+Key points: ① The 68% concentration fact ② The 18-month window ③ Focus beats breadth
+Duration: 2 minutes
+```
+
+> 日本語 / 한국어 / 其他语言：照搬上方结构，但所有标签换成对应语言的自然表达。**不要把英文标签留在非英文正文里。**
+
+**Marker reference table** (for translation; not a format template):
+
+| Marker | Purpose | 中文 | 日本語 | 한국어 |
+|--------|---------|------|--------|--------|
+| `[Transition]` | Standalone bridge phrase opening each page after the first | `[过渡]` | `[つなぎ]` | `[전환]` |
+| `[Pause]` | Whitespace after key content, letting the audience absorb | `[停顿]` | `[間]` | `[멈춤]` |
+| `[Interactive]` | Prompt audience interaction | `[互动]` | `[問いかけ]` | `[상호작용]` |
+| `[Data]` | Call out a data point | `[数据]` | `[データ]` | `[데이터]` |
+| `[Scan Room]` | Observe room/audience | `[观察]` | `[観察]` | `[관찰]` |
+| `[Benchmark]` | Reference a benchmark | `[对标]` | `[ベンチマーク]` | `[벤치마크]` |
+| `Key points:` | Numbered key points line | `要点：` | `要点：` | `핵심 포인트:` |
+| `Duration:` | Concrete time spent on the page | `时长：` | `所要時間：` | `소요 시간:` |
+| `Flex:` | Optional flex/adjust note | `弹性：` | `調整：` | `조정:` |
+
+> Each style may extend with additional markers — see `executor-{style}.md`. For languages not listed, translate each label to the natural term in that language.
+
+**Common mistakes to avoid**:
+- Copying `① ② ③` verbatim without filling in real points.
+- Writing `Duration: X minutes` or a range like `1-2 minutes` instead of one concrete number.
+- Leaving `[Transition]` / `Key points:` / `Duration:` in English while the body is Chinese (or any other language mismatch).
+
+### Task 2. Split Into Per-Page Note Files
+
+Auto-split `notes/total.md` into per-page files in `notes/`.
+
+**Naming**: match SVG names (`01_cover.svg` → `notes/01_cover.md`); `slide01.md` also supported (legacy).
+
+---
+
+## 9. Next Steps After Completion
+
+> **Auto-continuation**: After Visual Construction Phase (all SVG pages) and Logic Construction Phase (all notes) are complete, the Executor proceeds directly to the post-processing pipeline.
+
+**Post-processing & Export** (same canonical pipeline as [shared-standards.md §5](shared-standards.md)):
+
+```bash
+# 1. Split speaker notes
+python3 scripts/total_md_split.py <project_path>
+
+# 2. SVG post-processing (auto-embed icons, images, etc.)
+python3 scripts/finalize_svg.py <project_path>
+
+# 3. Export PPTX
+python3 scripts/svg_to_pptx.py <project_path> -s final
+# Output:
+#   exports/<project_name>_<timestamp>.pptx           ← main native pptx
+#   backup/<timestamp>/<project_name>_svg.pptx        ← SVG snapshot
+#   backup/<timestamp>/svg_output/                    ← Executor SVG source backup
+```
